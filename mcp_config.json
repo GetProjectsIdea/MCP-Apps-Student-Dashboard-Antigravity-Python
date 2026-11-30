@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "classdash": {
+      "command": "python3",
+      "args": ["${PLUGIN_ROOT}/scripts/run_server.py"],
+      "env": { "CLASSDASH_DATA": "${PLUGIN_DATA}" }
+    }
+  }
+}

@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClassDash: student marks dashboard (MCP App)</title>
+<!--
+  ClassDash MCP App view (SEP-1865, text/html;profile=mcp-app).
+  Single file, no external scripts, styles, fonts or network calls, so it works
+  under the default-deny CSP used by MCP Apps hosts such as Google Antigravity.
+  The host talks to this view with JSON-RPC 2.0 over window.postMessage.
+-->
+<style>
+  :root {
+    --bg: var(--color-background-primary, #ffffff);
+    --bg2: var(--color-background-secondary, #f4f6fb);
+    --fg: var(--color-text-primary, #172033);
+    --muted: var(--color-text-secondary, #5b6475);
+    --line: var(--color-border-primary, #dfe3ec);
+    --accent: #2563eb; --good: #16a34a; --warn: #d97706; --bad: #dc2626;
+    --font: var(--font-sans, "Inter", "Segoe UI", system-ui, sans-serif);
+    color-scheme: light dark;
+  }
+  :root[data-theme="dark"] {
+    --bg: var(--color-background-primary, #111827); --bg2: var(--color-background-secondary, #1b2435);
+    --fg: var(--color-text-primary, #e5e7eb); --muted: var(--color-text-secondary, #9aa4b5); --line: var(--color-border-primary, #2b364a);
+    --accent: #60a5fa;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 var(--font); }
+  .wrap { padding: 14px 16px 16px; max-width: 980px; }
+  header { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
+  h1 { font-size: 17px; margin: 0; }
+  h1 small { color: var(--muted); font-weight: 500; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+  select, button { font: inherit; color: var(--fg); background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; }
+  button { cursor: pointer; } button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  label { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+  input[type=range] { width: 110px; accent-color: var(--accent); }
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+  .kpi { background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; }
+  .kpi b { display: block; font-size: 20px; } .kpi span { color: var(--muted); font-size: 12px; }
+  .grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 12px; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+  .card h2 { font-size: 13.5px; margin: 0 0 6px; }
+  .card h2 small { color: var(--muted); font-weight: 500; }
+  svg { display: block; width: 100%; height: auto; }
+  svg text { fill: var(--fg); font: 11.5px var(--font); }
+  svg .muted { fill: var(--muted); }
+  .bar { cursor: pointer; } .bar:hover { opacity: .8; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; cursor: pointer; user-select: none; }
+  td.num, th.num { text-align: right; }
+  .pill { display: inline-block; padding: 0 7px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .pill.bad { background: #dc262622; color: var(--bad); } .pill.good { background: #16a34a22; color: var(--good); }
+  .foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-top: 12px; color: var(--muted); font-size: 12px; }
+  .notice { background: var(--bg2); border: 1px dashed var(--line); border-radius: 10px; padding: 12px; color: var(--muted); }
+  .error { color: var(--bad); }
+  p.muted { color: var(--muted); margin: 6px 0 0; font-size: 12px; }
+  @media (max-width: 640px) { .kpis { grid-template-columns: repeat(2, 1fr); } .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <header>
+    <h1>ClassDash <small id="title-ds">waiting for tool result…</small></h1>
+    <div class="controls">
+      <label>Dataset <select id="dataset"></select></label>
+      <label>Subject <select id="subject"></select></label>
+      <label>Pass mark <input id="pass" type="range" min="20" max="60" step="1" value="40"><b id="pass-val">40</b></label>
+    </div>
+  </header>
+  <div id="notice" class="notice" hidden></div>
+  <section class="kpis" id="kpis"></section>
+  <section class="grid">
+    <div class="card"><h2>Subject averages <small>(click a bar to drill down)</small></h2><svg id="chart-subjects" role="img" aria-label="Average marks per subject"></svg></div>
+    <div class="card"><h2 id="hist-title">Marks distribution</h2><svg id="chart-hist" role="img" aria-label="Marks histogram"></svg></div>
+    <div class="card"><h2 id="grade-title">Grade distribution</h2><svg id="chart-grades" role="img" aria-label="Grade distribution"></svg></div>
+    <div class="card"><h2 id="risk-title">Below pass mark</h2><div id="risk"></div></div>
+  </section>
+  <div class="foot">
+    <span id="status">Not connected</span>
+    <span>
+      <button id="ctx-btn" title="Share the current view with the agent (ui/update-model-context)">Add to agent context</button>
+      <button id="ask-btn" class="primary" title="Send a prompt to the chat (ui/message)">Ask agent for a revision plan</button>
+    </span>
+  </div>
+</div>
+<script>
+(() => {
+  "use strict";
+  const PROTOCOL_VERSION = "2026-01-26";
+  const APP_INFO = { name: "classdash-dashboard", version: "1.0.0" };
+  const $ = (id) => document.getElementById(id);
+  const state = { data: null, args: {}, hostCaps: {}, hostInfo: null, connected: false, busy: false };
+
+  // ---------------------------------------------------------------- JSON-RPC over postMessage
+  let nextId = 1;
+  const pending = new Map();
+  const send = (msg) => window.parent.postMessage(msg, "*");
+  function request(method, params, timeoutMs = 20000) {
+    const id = nextId++;
+    send({ jsonrpc: "2.0", id, method, params });
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      setTimeout(() => { if (pending.delete(id)) reject(new Error(method + " timed out")); }, timeoutMs);
+    });
+  }
+  const notify = (method, params) => send({ jsonrpc: "2.0", method, params: params || {} });
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;          // only trust the host frame
+    const msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (msg.id !== undefined && msg.method === undefined) {   // response to one of our requests
+      const p = pending.get(msg.id);
+      if (!p) return;
+      pending.delete(msg.id);
+      msg.error ? p.reject(new Error(msg.error.message || "host error")) : p.resolve(msg.result);
+      return;
+    }
+    if (msg.id !== undefined) {                                // request from the host
+      if (msg.method === "ping" || msg.method === "ui/resource-teardown") send({ jsonrpc: "2.0", id: msg.id, result: {} });
+      else send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not found: " + msg.method } });
+      return;
+    }
+    switch (msg.method) {                                      // notifications from the host
+      case "ui/notifications/tool-input": state.args = (msg.params && msg.params.arguments) || {}; break;
+      case "ui/notifications/tool-result": onToolResult(msg.params || {}); break;
+      case "ui/notifications/tool-cancelled": showNotice("The tool call was cancelled."); break;
+      case "ui/notifications/host-context-changed": applyHostContext(msg.params || {}); break;
+    }
+  });
+
+  // ---------------------------------------------------------------- host context and sizing
+  function applyHostContext(ctx) {
+    if (ctx.theme) document.documentElement.dataset.theme = ctx.theme;
+    const vars = ctx.styles && ctx.styles.variables;
+    if (vars) for (const [k, v] of Object.entries(vars)) if (v && k.startsWith("--")) document.documentElement.style.setProperty(k, v);
+  }
+  let lastSize = "";
+  function reportSize() {
+    const el = document.documentElement;
+    const size = { width: Math.ceil(el.scrollWidth), height: Math.ceil(document.body.scrollHeight) };
+    const key = size.width + "x" + size.height;
+    if (key !== lastSize && state.connected) { lastSize = key; notify("ui/notifications/size-changed", size); }
+  }
+  new ResizeObserver(reportSize).observe(document.body);
+
+  async function connect() {
+    if (window.parent === window) {
+      showNotice("This is an MCP App view. Open it through an MCP Apps host (Google Antigravity App, or `classdash-mcp preview`).");
+      return;
+    }
+    try {
+      const res = await request("ui/initialize", {
+        appInfo: APP_INFO,
+        appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
+        protocolVersion: PROTOCOL_VERSION,
+      });
+      state.hostCaps = res.hostCapabilities || {};
+      state.hostInfo = res.hostInfo || null;
+      applyHostContext(res.hostContext || {});
+      state.connected = true;
+      notify("ui/notifications/initialized", {});
+      setStatus("Connected to " + (state.hostInfo ? state.hostInfo.name : "host") + " · waiting for data");
+      reportSize();
+    } catch (err) {
+      showNotice("Could not connect to the MCP Apps host: " + err.message);
+    }
+  }
+
+  // ---------------------------------------------------------------- data flow
+  function onToolResult(result) {
+    if (result.isError || !result.structuredContent) {
+      const text = (result.content || []).map((c) => c.text || "").join("\n");
+      showNotice(text || "The tool returned no data.", true);
+      return;
+    }
+    render(result.structuredContent);
+  }
+
+  async function refresh(changes) {
+    if (!state.data || state.busy) return;
+    const args = {
+      dataset: state.data.overview.dataset,
+      subject: state.data.subject.subject,
+      pass_mark: state.data.overview.pass_mark,
+      ...changes,
+    };
+    state.busy = true;
+    setStatus("Loading…");
+    try {
+      const result = await request("tools/call", { name: "get_subject_stats", arguments: args });
+      onToolResult(result);
+    } catch (err) {
+      showNotice("tools/call failed: " + err.message, true);
+    } finally {
+      state.busy = false;
+    }
+  }
+
+  // ---------------------------------------------------------------- rendering helpers
+  const SVG = "http://www.w3.org/2000/svg";
+  function el(tag, attrs, text) {
+    const node = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+    if (text !== undefined) node.textContent = text;     // textContent: CSV names can never inject HTML
+    return node;
+  }
+  function h(tag, attrs, text) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  const fmt = (n) => (n === null || n === undefined ? "–" : Number(n).toLocaleString("en-IN", { maximumFractionDigits: 1 }));
+  const colorFor = (rate) => (rate >= 85 ? "var(--good)" : rate >= 70 ? "var(--warn)" : "var(--bad)");
+  function setStatus(text) { $("status").textContent = text; }
+  function showNotice(text, isError) {
+    const n = $("notice"); n.hidden = false; n.textContent = text; n.classList.toggle("error", !!isError);
+    setStatus(isError ? "Error" : "Waiting");
+    reportSize();
+  }
+
+  function fillSelect(sel, values, current) {
+    sel.replaceChildren(...values.map((v) => { const o = h("option", { value: v }, v); if (v === current) o.selected = true; return o; }));
+  }
+
+  function render(data) {
+    state.data = data;
+    const ov = data.overview, st = data.subject;
+    $("notice").hidden = true;
+    $("title-ds").textContent = "· " + ov.dataset + " · " + ov.students + " students";
+    fillSelect($("dataset"), data.datasets && data.datasets.length ? data.datasets : [ov.dataset], ov.dataset);
+    fillSelect($("subject"), ov.subjects, st.subject);
+    $("pass").value = ov.pass_mark; $("pass-val").textContent = fmt(ov.pass_mark);
+
+    const kpis = [
+      [ov.students, "students"],
+      [fmt(ov.class_average) + "%", "class average"],
+      [fmt(ov.all_clear_rate) + "%", "cleared every subject"],
+      [ov.hardest_subject, "hardest subject"],
+    ];
+    $("kpis").replaceChildren(...kpis.map(([v, l]) => { const d = h("div", { class: "kpi" }); d.append(h("b", {}, String(v)), h("span", {}, l)); return d; }));
+
+    drawSubjects(ov, st.subject);
+    drawHistogram(st);
+    drawGrades(st);
+    drawRisk(st);
+    setStatus((state.hostInfo ? state.hostInfo.name + " · " : "") + "pass mark " + fmt(ov.pass_mark) + " · updated " + new Date().toLocaleTimeString());
+    reportSize();
+  }
+
+  function drawSubjects(ov, selected) {
+    const svg = $("chart-subjects"), rows = ov.per_subject, W = 420, rowH = 30, left = 140, H = rows.length * rowH + 22;
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.replaceChildren();
+    const x = (v) => left + (W - left - 70) * (v / 100);
+    for (const t of [0, 50, 100]) {
+      svg.append(el("line", { x1: x(t), x2: x(t), y1: 0, y2: H - 18, stroke: "var(--line)" }));
+      svg.append(el("text", { x: x(t), y: H - 4, "text-anchor": "middle", class: "muted" }, String(t)));
+    }
+    svg.append(el("line", { x1: x(ov.pass_mark), x2: x(ov.pass_mark), y1: 0, y2: H - 18, stroke: "var(--bad)", "stroke-dasharray": "4 3" }));
+    rows.forEach((r, i) => {
+      const y = i * rowH + 4, g = el("g", { class: "bar", tabindex: 0 });
+      g.append(el("title", {}, `${r.subject}: mean ${fmt(r.mean)}, pass rate ${fmt(r.pass_rate)}%`));
+      g.append(el("text", { x: left - 8, y: y + 15, "text-anchor": "end", "font-weight": r.subject === selected ? 700 : 400 }, r.subject));
+      g.append(el("rect", { x: x(0), y, width: Math.max(1, x(r.mean || 0) - x(0)), height: rowH - 10, rx: 4,
+        fill: colorFor(r.pass_rate), opacity: r.subject === selected ? 1 : 0.55 }));
+      g.append(el("text", { x: x(r.mean || 0) + 6, y: y + 15, class: "muted" }, `${fmt(r.mean)} · ${fmt(r.pass_rate)}% pass`));
+      g.addEventListener("click", () => refresh({ subject: r.subject }));
+      g.addEventListener("keydown", (e) => { if (e.key === "Enter") refresh({ subject: r.subject }); });
+      svg.append(g);
+    });
+  }
+
+  function drawHistogram(st) {
+    $("hist-title").textContent = `Marks distribution · ${st.subject} (mean ${fmt(st.mean)}, median ${fmt(st.median)})`;
+    const svg = $("chart-hist"), W = 420, H = 190, pad = 24, bins = st.histogram, max = Math.max(1, ...bins.map((b) => b.count));
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.replaceChildren();
+    const bw = (W - pad * 2) / bins.length;
+    bins.forEach((b, i) => {
+      const bh = (H - 50) * (b.count / max), x = pad + i * bw, y = H - 26 - bh;
+      const fail = b.to < st.pass_mark;
+      svg.append(el("rect", { x: x + 2, y, width: bw - 4, height: bh, rx: 3, fill: fail ? "var(--bad)" : "var(--accent)", opacity: 0.85 }));
+      if (b.count) svg.append(el("text", { x: x + bw / 2, y: y - 4, "text-anchor": "middle" }, String(b.count)));
+      svg.append(el("text", { x: x + bw / 2, y: H - 10, "text-anchor": "middle", class: "muted" }, String(b.from)));
+    });
+    const px = pad + (W - pad * 2) * (st.pass_mark / 100);
+    svg.append(el("line", { x1: px, x2: px, y1: 8, y2: H - 24, stroke: "var(--bad)", "stroke-dasharray": "4 3" }));
+    svg.append(el("text", { x: px + 4, y: 16, class: "muted" }, "pass " + fmt(st.pass_mark)));
+  }
+
+  function drawGrades(st) {
+    $("grade-title").textContent = `Grade distribution · ${st.subject} (${st.appeared} appeared, ${st.absent} absent)`;
+    const svg = $("chart-grades"), entries = Object.entries(st.grades), W = 420, H = 150, max = Math.max(1, ...entries.map((e) => e[1]));
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.replaceChildren();
+    const bw = (W - 20) / entries.length;
+    entries.forEach(([g, n], i) => {
+      const bh = (H - 46) * (n / max), x = 10 + i * bw, y = H - 22 - bh;
+      svg.append(el("rect", { x: x + 6, y, width: bw - 12, height: bh, rx: 4, fill: g === "F" ? "var(--bad)" : "var(--good)", opacity: 0.8 }));
+      svg.append(el("text", { x: x + bw / 2, y: y - 4, "text-anchor": "middle" }, String(n)));
+      svg.append(el("text", { x: x + bw / 2, y: H - 6, "text-anchor": "middle", "font-weight": 700 }, g));
+    });
+  }
+
+  let sortKey = "mark", sortAsc = true;
+  function drawRisk(st) {
+    $("risk-title").textContent = `Below pass mark · ${st.subject} · ${st.at_risk.length} of ${st.appeared} (pass rate ${fmt(st.pass_rate)}%)`;
+    const box = $("risk");
+    if (!st.at_risk.length) { box.replaceChildren(h("p", {}, "Everyone who appeared cleared the pass mark. 🎉")); return; }
+    const rows = [...st.at_risk].sort((a, b) => {
+      const d = sortKey === "mark" ? a.mark - b.mark : String(a[sortKey]).localeCompare(String(b[sortKey]));
+      return sortAsc ? d : -d;
+    });
+    const table = h("table"), head = h("tr");
+    for (const [k, label, cls] of [["roll", "Roll"], ["name", "Name"], ["mark", "Mark", "num"]]) {
+      const th = h("th", cls ? { class: cls } : {}, label + (sortKey === k ? (sortAsc ? " ▲" : " ▼") : ""));
+      th.addEventListener("click", () => { sortAsc = sortKey === k ? !sortAsc : true; sortKey = k; drawRisk(st); reportSize(); });
+      head.append(th);
+    }
+    table.append(h("thead"), h("tbody")); table.tHead.append(head);
+    for (const r of rows.slice(0, 8)) {
+      const tr = h("tr"), mark = h("td", { class: "num" });
+      mark.append(h("span", { class: "pill bad" }, fmt(r.mark)));
+      tr.append(h("td", {}, r.roll), h("td", {}, r.name), mark);
+      table.tBodies[0].append(tr);
+    }
+    box.replaceChildren(table);
+    if (rows.length > 8) box.append(h("p", { class: "muted" }, `+ ${rows.length - 8} more`));
+  }
+
+  // ---------------------------------------------------------------- controls
+  $("subject").addEventListener("change", (e) => refresh({ subject: e.target.value }));
+  $("dataset").addEventListener("change", (e) => refresh({ dataset: e.target.value, subject: null }));
+  $("pass").addEventListener("input", (e) => { $("pass-val").textContent = e.target.value; });
+  $("pass").addEventListener("change", (e) => refresh({ pass_mark: Number(e.target.value) }));
+
+  function summary() {
+    const ov = state.data.overview, st = state.data.subject;
+    return `ClassDash ${ov.dataset}: ${st.subject} mean ${fmt(st.mean)}, pass rate ${fmt(st.pass_rate)}% at pass mark ${fmt(st.pass_mark)}. ` +
+      `Below pass mark: ${st.at_risk.map((r) => r.name + " (" + fmt(r.mark) + ")").join(", ") || "none"}.`;
+  }
+  $("ctx-btn").addEventListener("click", async () => {
+    if (!state.data) return;
+    try {
+      await request("ui/update-model-context", { content: [{ type: "text", text: summary() }] });
+      setStatus("Shared this view with the agent");
+    } catch (err) { setStatus("Host did not accept context: " + err.message); }
+  });
+  $("ask-btn").addEventListener("click", async () => {
+    if (!state.data) return;
+    const st = state.data.subject;
+    const text = `${summary()} Suggest a two-week revision plan for ${st.subject} for the students below the pass mark.`;
+    try { await request("ui/message", { role: "user", content: [{ type: "text", text }] }); setStatus("Prompt sent to chat"); }
+    catch (err) { setStatus("Host did not accept the message: " + err.message); }
+  });
+
+  connect();
+})();
+</script>
+</body>
+</html>

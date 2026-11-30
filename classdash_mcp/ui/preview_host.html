@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ClassDash · local MCP Apps preview host</title>
+<style>
+  body { margin: 0; font: 14px/1.5 "Inter", "Segoe UI", system-ui, sans-serif; background: #0b1020; color: #e5e7eb; }
+  .shell { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 100vh; }
+  main { padding: 18px 22px; }
+  aside { background: #070b16; border-left: 1px solid #1f2a40; padding: 14px; font: 12px/1.45 "DejaVu Sans Mono", ui-monospace, monospace; overflow: auto; max-height: 100vh; }
+  aside h3 { font: 600 13px "Inter", system-ui, sans-serif; margin: 0 0 8px; color: #93c5fd; }
+  .msg { margin: 0 0 6px; padding: 5px 7px; border-radius: 6px; background: #111a2e; white-space: pre-wrap; word-break: break-word; }
+  .msg .dir { font-weight: 700; } .v2h { color: #4ade80; } .h2v { color: #fbbf24; } .h2s { color: #22d3ee; }
+  .bubble { max-width: 760px; padding: 10px 14px; border-radius: 12px; margin: 0 0 12px; }
+  .user { background: #1d4ed8; margin-left: auto; width: fit-content; }
+  .agent { background: #111a2e; border: 1px solid #1f2a40; }
+  .step { display: flex; gap: 8px; align-items: center; color: #9aa4b5; font-size: 13px; margin: 6px 0 8px; }
+  .step code { color: #e5e7eb; background: #1b2435; padding: 1px 6px; border-radius: 5px; }
+  .frame { max-width: 980px; border: 1px solid #1f2a40; border-radius: 12px; overflow: hidden; background: #fff; }
+  iframe { display: block; width: 100%; height: 150px; border: 0; }
+  .ctx { display: none; margin: 10px 0; font-size: 13px; color: #c7d2fe; background: #1e1b4b; border: 1px solid #4338ca; border-radius: 8px; padding: 6px 10px; max-width: 960px; }
+  .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; color: #9aa4b5; font-size: 13px; }
+  .top b { color: #e5e7eb; }
+</style>
+</head>
+<body>
+<div class="shell">
+<main>
+  <div class="top"><span><b>ClassDash preview host</b> · local MCP Apps (SEP-1865) test host · v__VERSION__</span><span id="mode"></span></div>
+  <div class="bubble user" id="prompt"></div>
+  <div class="agent bubble">
+    <div class="step">⚙️ MCP tool <code id="toolname">show_class_dashboard</code> <span id="toolargs"></span> · <span id="tool-status">running…</span></div>
+    <div class="frame"><iframe id="view" sandbox="allow-scripts" title="ClassDash MCP App view"></iframe></div>
+    <div class="ctx" id="ctx"></div>
+  </div>
+  <div id="chat"></div>
+</main>
+<aside><h3>JSON-RPC traffic (view ⇄ host ⇄ MCP server)</h3><div id="log"></div></aside>
+</div>
+<script>
+(async () => {
+  const q = new URLSearchParams(location.search);
+  const theme = q.get("theme") === "dark" ? "dark" : "light";
+  const args = { dataset: q.get("dataset") || "cse-sem5-sample" };
+  if (q.get("subject")) args.subject = q.get("subject");
+  if (q.get("pass_mark")) args.pass_mark = Number(q.get("pass_mark"));
+  const toolName = q.get("tool") || "show_class_dashboard";
+  document.getElementById("prompt").textContent = q.get("prompt") || `Show the class dashboard for ${args.dataset}${args.subject ? " (" + args.subject + ")" : ""}`;
+  document.getElementById("toolname").textContent = toolName;
+  document.getElementById("toolargs").textContent = JSON.stringify(args);
+  document.getElementById("mode").textContent = "theme: " + theme;
+
+  const logBox = document.getElementById("log");
+  function log(cls, dir, msg) {
+    const d = document.createElement("div"); d.className = "msg";
+    const s = document.createElement("span"); s.className = "dir " + cls; s.textContent = dir + " ";
+    let body = JSON.stringify(msg);
+    if (body.length > 220) body = body.slice(0, 220) + "…";
+    d.append(s, document.createTextNode(body)); logBox.prepend(d);
+  }
+
+  const toolsRes = await (await fetch("/api/tools")).json();
+  const tool = toolsRes.tools.find((t) => t.name === toolName);
+  const uri = tool && tool._meta && tool._meta.ui && tool._meta.ui.resourceUri;
+  log("h2s", "host→server", { method: "tools/list" });
+  const res = await (await fetch("/api/resource?uri=" + encodeURIComponent(uri))).json();
+  log("h2s", "host→server", { method: "resources/read", params: { uri } });
+  const content = res.contents[0];
+  if (content.mimeType !== "text/html;profile=mcp-app") throw new Error("not an MCP App resource: " + content.mimeType);
+
+  const iframe = document.getElementById("view");
+  const post = (msg) => { log("h2v", "host→view", msg); iframe.contentWindow.postMessage(msg, "*"); };
+  const reply = (id, result) => post({ jsonrpc: "2.0", id, result });
+  const fail = (id, code, message) => post({ jsonrpc: "2.0", id, error: { code, message } });
+
+  async function callTool(name, a, caller) {
+    const r = await fetch("/api/call", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, arguments: a, caller }) });
+    const body = await r.json();
+    if (!r.ok) throw Object.assign(new Error(body.error), { status: r.status });
+    return body;
+  }
+
+  window.addEventListener("message", async (ev) => {
+    if (ev.source !== iframe.contentWindow) return;      // only the view we created
+    const m = ev.data;
+    if (!m || m.jsonrpc !== "2.0") return;
+    log("v2h", "view→host", m);
+    switch (m.method) {
+      case "ui/initialize":
+        reply(m.id, {
+          protocolVersion: "2026-01-26",
+          hostInfo: { name: "ClassDash preview host", version: "__VERSION__" },
+          hostCapabilities: { serverTools: {}, serverResources: {}, message: { text: {} }, updateModelContext: { text: {} }, logging: {} },
+          hostContext: { theme, displayMode: "inline", availableDisplayModes: ["inline"], containerDimensions: { maxHeight: 800 },
+                         locale: "en-IN", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, platform: "web", toolInfo: { tool } },
+        });
+        break;
+      case "ui/notifications/initialized": {
+        post({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: args } });
+        try {
+          const result = await callTool(toolName, args, "agent");
+          log("h2s", "host→server", { method: "tools/call", params: { name: toolName, arguments: args } });
+          document.getElementById("tool-status").textContent = result.isError ? "error" : "done";
+          post({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result });
+        } catch (err) {
+          document.getElementById("tool-status").textContent = "failed: " + err.message;
+        }
+        break;
+      }
+      case "ui/notifications/size-changed":
+        iframe.style.height = Math.min(800, Math.max(150, m.params.height)) + "px";   // Antigravity caps inline cards at 800 px
+        break;
+      case "tools/call":
+        try { reply(m.id, await callTool(m.params.name, m.params.arguments || {}, "app")); }
+        catch (err) { fail(m.id, err.status === 403 ? -32003 : -32603, err.message); }
+        break;
+      case "resources/read":
+        try { reply(m.id, await (await fetch("/api/resource?uri=" + encodeURIComponent(m.params.uri))).json()); }
+        catch (err) { fail(m.id, -32603, err.message); }
+        break;
+      case "ui/message": {
+        const b = document.createElement("div"); b.className = "bubble user";
+        b.textContent = (m.params.content || []).map((c) => c.text || "").join("\n");
+        document.getElementById("chat").append(b); reply(m.id, {});
+        break;
+      }
+      case "ui/update-model-context": {
+        const c = document.getElementById("ctx"); c.style.display = "block";
+        c.textContent = "📎 Context attached for the agent: " + (m.params.content || []).map((x) => x.text || "").join(" ");
+        reply(m.id, {});
+        break;
+      }
+      case "ping": reply(m.id, {}); break;
+      default:
+        if (m.id !== undefined) fail(m.id, -32601, "Method not found: " + m.method);
+    }
+  });
+  iframe.srcdoc = content.text;   // load the view only after the listener is ready
+})().catch((err) => { document.body.prepend(Object.assign(document.createElement("pre"), { textContent: "Preview error: " + err.message })); });
+</script>
+</body>
+</html>

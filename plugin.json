@@ -1,0 +1,18 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "classdash",
+  "displayName": "ClassDash",
+  "version": "1.0.0",
+  "description": "Interactive student marks dashboard (MCP App): subject averages, pass rates, grade charts and at-risk students, inline in chat.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Show the class dashboard for cse-sem5-sample",
+    "Open the ClassDash panel for mca-sem2-sample and focus on Data Structures",
+    "Give me the student report for roll CSE5017"
+  ],
+  "author": { "name": "Pardeep Patel", "url": "https://getprojects.org/" },
+  "homepage": "https://getprojects.org/mcp-apps-antigravity-python/",
+  "repository": "https://github.com/GetProjectsIdea/MCP-Apps-Student-Dashboard-Antigravity-Python",
+  "license": "MIT",
+  "keywords": ["mcp-apps", "dashboard", "students", "education", "python"]
+}

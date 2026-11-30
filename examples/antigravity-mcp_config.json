@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "classdash": {
+      "command": "classdash-mcp",
+      "args": ["serve", "--data-dir", "/absolute/path/to/your/marks-csv-folder"]
+    }
+  }
+}

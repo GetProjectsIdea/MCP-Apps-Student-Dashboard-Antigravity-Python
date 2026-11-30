@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "classdash-mcp"
+version = "1.0.0"
+description = "MCP Apps (SEP-1865) student marks dashboard: a Python MCP server whose tool renders an interactive HTML UI inline in Google Antigravity."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Pardeep Patel" }]
+requires-python = ">=3.10"
+dependencies = ["mcp>=2.3,<3"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.24"]
+browser = ["playwright>=1.45"]
+
+[project.scripts]
+classdash-mcp = "classdash_mcp.__main__:main"
+
+[project.urls]
+Homepage = "https://getprojects.org/mcp-apps-antigravity-python/"
+Source = "https://github.com/GetProjectsIdea/MCP-Apps-Student-Dashboard-Antigravity-Python"
+
+[tool.setuptools]
+packages = ["classdash_mcp"]
+
+[tool.setuptools.package-data]
+classdash_mcp = ["ui/*.html", "data/*.csv"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["browser: drives the real HTML view in headless Chromium (needs playwright)"]
